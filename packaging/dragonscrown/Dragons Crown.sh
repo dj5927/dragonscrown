@@ -14,13 +14,25 @@ fi
 
 source $controlfolder/control.txt
 
-export PORT_32BIT="Y"
+banana=0
+case "$(cat /etc/banana/board 2>/dev/null)" in
+  rgds|rgds-plus) banana=1 ;;
+esac
+# On BananaOS use a port-private 32-bit loader; do not make the entire
+# PortMaster process select 32-bit libraries, since dcgl itself is ARM64.
+if [ "$banana" = 0 ]; then
+  export PORT_32BIT="Y"
+fi
 
 [ -f "${controlfolder}/mod_${CFW_NAME}.txt" ] && source "${controlfolder}/mod_${CFW_NAME}.txt"
 
 get_controls
 
-GAMEDIR=/$directory/ports/dragonscrown
+if [ "$banana" = 1 ]; then
+  GAMEDIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/dragonscrown"
+else
+  GAMEDIR=/$directory/ports/dragonscrown
+fi
 
 > "$GAMEDIR/log.txt" && exec > >(tee "$GAMEDIR/log.txt") 2>&1
 
@@ -33,7 +45,18 @@ echo "device: ${DEVICE_NAME:-?}, CFW: ${CFW_NAME:-?} ${CFW_VERSION:-}, screen: $
 # Use the glibc 2.28 build when the system glibc is older than 2.38 (dcrt only prints its usage line).
 $ESUDO chmod +x "$GAMEDIR/dcrt" "$GAMEDIR/dcrt-glibc2.28" "$GAMEDIR/dcgl/dcgl-server" 2>/dev/null
 BINARY=dcrt
-if ! "$GAMEDIR/dcrt" 2>&1 | grep -q '^usage:' && [ -x "$GAMEDIR/dcrt-glibc2.28" ]; then
+if [ "$banana" = 1 ]; then
+  BINARY=dcrt-banana
+  if [ ! -x "$GAMEDIR/banana/lib32/ld-linux-armhf.so.3" ] ||
+     [ ! -x "$GAMEDIR/dcrt-glibc2.28" ] ||
+     [ ! -x "$GAMEDIR/dcgl/dcgl-server" ] ||
+     [ ! -r "$GAMEDIR/dcgl/libdcglshim.so" ] ||
+     [ ! -r "$GAMEDIR/banana/lib32/libSDL2-2.0.so.0" ]; then
+    pm_show_error "BananaOS ARM32 support files are missing. Use the matching BananaOS port package." --title "Dragon's Crown" --type warning
+    exit 69
+  fi
+  $ESUDO chmod +x "$GAMEDIR/$BINARY" "$GAMEDIR"/banana/*.sh
+elif ! "$GAMEDIR/dcrt" 2>&1 | grep -q '^usage:' && [ -x "$GAMEDIR/dcrt-glibc2.28" ]; then
   BINARY=dcrt-glibc2.28
 fi
 echo "binary: $BINARY"
@@ -46,7 +69,7 @@ export DCRT_RING=unsync
 mkdir -p "$DCRT_SAVE"
 
 # muOS PowerVR (A133P) has no 32-bit GLES 3 driver: draw through the 64-bit dcgl helper.
-if [ -x "$GAMEDIR/dcgl/dcgl-server" ] && grep -q mugl /usr/lib32/libGLESv2.so.2 2>/dev/null; then
+if [ "$banana" = 0 ] && [ -x "$GAMEDIR/dcgl/dcgl-server" ] && grep -q mugl /usr/lib32/libGLESv2.so.2 2>/dev/null; then
   export DCRT_SDL_LIB="$GAMEDIR/dcgl/libdcglshim.so" DCRT_GL_FORWARDER=1
   echo "graphics: dcgl (64-bit GL helper)"
 fi
@@ -57,11 +80,13 @@ if [ ! -f gamedata/eboot.bin ]; then
 fi
 
 $GPTOKEYB "$BINARY" &
-pm_platform_helper "$GAMEDIR/$BINARY"
+if [ "$banana" = 0 ]; then pm_platform_helper "$GAMEDIR/$BINARY"; fi
 
 cache="$GAMEDIR/texturecache"
 capture="$cache/capture"
 encoder="$GAMEDIR/dcrt-etc2-build"
+encoder_cmd=("$encoder")
+if [ "$banana" = 1 ]; then encoder_cmd=("$GAMEDIR/banana/armhf-run.sh" "$encoder"); fi
 
 # Shows dcrt's cache notice while a command runs, then closes it.
 with_notice() {
@@ -89,7 +114,7 @@ prebuild_cache() {
   # Encode; the progress lines only feed the on-screen notice.
   [ -n "$half" ] || return 1
   # Encoding stops after 15 minutes; it resumes on the next launch.
-  timeout 900 "$encoder" --from-game gamedata "$cache" --half "$half" | grep -v '^progress '
+  timeout 900 "${encoder_cmd[@]}" --from-game gamedata "$cache" --half "$half" | grep -v '^progress '
   return "${PIPESTATUS[0]}"
 }
 
@@ -131,7 +156,7 @@ echo "=== $BINARY exited with code $game_status ==="
 if [ "$prepare_cache" = 1 ] && [ "$game_status" = 0 ] && compgen -G "$capture/*.rgba" >/dev/null; then
   echo "Preparing textures for the next launch..."
   # Mark the first-session build done once the captured textures are encoded.
-  if with_notice timeout 120 "$encoder" "$capture" "$cache" --consume; then
+  if with_notice timeout 120 "${encoder_cmd[@]}" "$capture" "$cache" --consume; then
     touch "$cache/.initial-build-v1"
   else
     echo "Texture preparation stopped. Completed entries can still be used."

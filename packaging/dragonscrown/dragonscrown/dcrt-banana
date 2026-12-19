@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -eu
+game=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+export DCGL_REAL_SDL="$game/banana/lib32/libSDL2-2.0.so.0"
+export DCGL_SERVER="$game/banana/run-dcgl64.sh"
+export DCRT_SDL_LIB="$game/dcgl/libdcglshim.so" DCRT_GL_FORWARDER=1
+# The ARM32 SDL is only for input/audio. The ARM64 helper owns the display.
+export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=alsa
+# The firmware's stock speaker plugin is AArch64. Reuse the existing
+# armhf speaker configuration when available instead of loading that plugin.
+if [ -r /usr/lib/banana/yabadabadoo/alsa.conf ]; then
+    export ALSA_CONFIG_PATH=/usr/lib/banana/yabadabadoo/alsa.conf
+fi
+export BANANA_DCGL_PRELOAD="${LD_PRELOAD:-}"
+unset LD_PRELOAD LD_AUDIT
+exec "$game/banana/armhf-run.sh" "$game/dcrt-glibc2.28" "$@"
