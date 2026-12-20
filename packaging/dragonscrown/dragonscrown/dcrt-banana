@@ -12,6 +12,14 @@ export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=alsa
 if [ -r /usr/lib/banana/yabadabadoo/alsa.conf ]; then
     export ALSA_CONFIG_PATH=/usr/lib/banana/yabadabadoo/alsa.conf
 fi
+# PCSH00050 has Korean and Traditional Chinese text. Keep explicit user
+# choices (settings.txt or the process environment) ahead of this default.
+if [ "${DCRT_LANG+x}" != x ] &&
+   LC_ALL=C grep -aqF PCSH00050 "${DCRT_APP0:-$game/gamedata}/sce_sys/param.sfo" 2>/dev/null &&
+   ! awk '{ sub(/\r$/, ""); if ($0 ~ /^language=./) found=1 } END { exit !found }' settings.txt 2>/dev/null; then
+    export DCRT_LANG=korean
+    echo '[dcrt-banana] PCSH00050: defaulting text to Korean'
+fi
 export BANANA_DCGL_PRELOAD="${LD_PRELOAD:-}"
 unset LD_PRELOAD LD_AUDIT
 exec "$game/banana/armhf-run.sh" "$game/dcrt-glibc2.28" "$@"
